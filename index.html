@@ -131,6 +131,13 @@
     .saved-messages {
       clear: both;
     }
+    .snapshots {
+      clear: both;
+      margin-top: 20px;
+    }
+    .snapshots summary {
+      cursor: pointer;
+    }
     .find-replace-container {
       margin-top: 6px;
     }
@@ -257,13 +264,27 @@
     <hr/>
     <button type="button" name="delete">delete all saved messages</button>
   </div>
-  
+  <details class="snapshots" data-hook="snapshots-container">
+    <summary>recent versions (<span data-hook="snapshots-count">0</span>)</summary>
+    <div data-hook="snapshots"></div>
+  </details>
+
 
   <div data-template="message">
     <hr/>
     <p class="message-date" data-bind="date" data-parse="date"></p>
     <p class="message-delete"><a href="javascript:void(0);" data-hook="delete">delete (be careful)</a></p>
     <p class="message-copy"><a href="javascript:void(0);" data-hook="copy">copy to clipboard</a></p>
+    <p class="message-content" data-bind="content"></p>
+  </div>
+
+  <div data-template="snapshot">
+    <hr/>
+    <p class="message-date" data-bind="date" data-parse="date"></p>
+    <p class="message-copy">
+      <a href="javascript:void(0);" data-hook="restore">restore</a> -
+      <a href="javascript:void(0);" data-hook="copy">copy to clipboard</a>
+    </p>
     <p class="message-content" data-bind="content"></p>
   </div>
 
@@ -301,6 +322,21 @@
     const messageTemplate = document.querySelector('[data-template=message]');
     const actionSelect = document.querySelector('select[name=operation]');
 
+    const snapshotsContainer = document.querySelector('[data-hook=snapshots-container]');
+    const snapshotsList = document.querySelector('[data-hook=snapshots]');
+    const snapshotsCount = document.querySelector('[data-hook=snapshots-count]');
+    const snapshotTemplate = document.querySelector('[data-template=snapshot]');
+
+    // every tab writes to the same keys, so nothing is lost when a tab is closed
+    const DRAFT_KEY = 'draft';
+    const SNAPSHOTS_KEY = 'snapshots';
+    const MAX_SNAPSHOTS = 50;
+    const SNAPSHOT_IDLE_MS = 2000;
+    // while typing, keep updating the same snapshot for up to this long before starting a new one
+    const SNAPSHOT_MERGE_MS = 60 * 1000;
+    const tabId = Math.random().toString(36).slice(2);
+    let snapshotTimer;
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 
     if(!SpeechRecognition){
@@ -309,10 +345,6 @@
 
     if(!window.speechSynthesis){
       speakButton.style.display = 'none';
-    }
-
-    if(window.location.hash){
-      textarea.innerHTML = decodeURIComponent(atob(window.location.hash.slice(1)));
     }
 
     const customCodeArea = document.querySelector('textarea[data-hook=custom-code]');
@@ -329,11 +361,19 @@
     findReplaceButton.addEventListener('click', findAndReplace, false);
     textarea.addEventListener('input', updateLen, false);
     textarea.addEventListener('input', updateHistory, false);
+    textarea.addEventListener('input', onTextareaInput, false);
     textarea.addEventListener('keydown', textareaKeyDown, false);
     executeButton.addEventListener('click', executeJs, false);
     darkMode.addEventListener('click', toggleDarkMode, false);
     undoBtn.addEventListener('click', undo, false);
     redoBtn.addEventListener('click', redo, false);
+    window.addEventListener('pagehide', () => takeSnapshot(), false);
+    document.addEventListener('visibilitychange', () => {
+      if(document.visibilityState === 'hidden') takeSnapshot();
+    }, false);
+    window.addEventListener('storage', e => {
+      if(e.key === SNAPSHOTS_KEY) renderSnapshots(readJSON(SNAPSHOTS_KEY, []));
+    }, false);
 
     const parsers = {
       'date': date => new Date(date)
@@ -382,8 +422,7 @@
           const last = event.results.length - 1;
           let result = event.results[last][0].transcript;
           if(textarea.value.length) result = ' '+result;
-          textarea.value += result;
-          updateLen();
+          setText(textarea.value + result);
         }
 
         recognition.onspeechend = () => {
@@ -428,6 +467,107 @@
       updateSaved([]);
     }
 
+    renderSnapshots(readJSON(SNAPSHOTS_KEY, []));
+
+    const draft = readJSON(DRAFT_KEY, '');
+    if(draft) textarea.value = draft;
+
+    if(window.location.hash){
+      // keep whatever was in the draft before the url content replaces it
+      takeSnapshot(true);
+      setText(decodeURIComponent(atob(window.location.hash.slice(1))));
+      // drop the hash so a refresh doesn't overwrite later edits with the url content again
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } else if(draft){
+      setText(draft);
+    }
+
+    function readJSON(key, fallback){
+      try {
+        const value = JSON.parse(localStorage.getItem(key));
+        return value == null ? fallback : value;
+      } catch(e){
+        return fallback;
+      }
+    }
+
+    function writeJSON(key, value){
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+        return true;
+      } catch(e){
+        return false;
+      }
+    }
+
+    function saveDraft(){
+      writeJSON(DRAFT_KEY, textarea.value);
+    }
+
+    // programmatic changes don't fire 'input', so they all go through here
+    function setText(value){
+      textarea.value = value;
+      updateLen();
+      saveToHistory(value);
+      redoHistory = [];
+      saveDraft();
+    }
+
+    function onTextareaInput(){
+      saveDraft();
+      clearTimeout(snapshotTimer);
+      snapshotTimer = setTimeout(() => takeSnapshot(), SNAPSHOT_IDLE_MS);
+    }
+
+    // keep = true for snapshots taken right before a big change, so they are never merged away
+    function takeSnapshot(keep){
+      const content = textarea.value;
+      if(!content.trim()) return;
+
+      const now = Date.now();
+      let snapshots = readJSON(SNAPSHOTS_KEY, []).filter(s => s.content !== content);
+      let started = now;
+
+      const latest = snapshots[0];
+      if(!keep && latest && !latest.keep && latest.tab === tabId && now - latest.started < SNAPSHOT_MERGE_MS){
+        started = latest.started;
+        snapshots.shift();
+      }
+
+      snapshots.unshift({ content, date: now, started, tab: tabId, keep: !!keep });
+      snapshots = snapshots.slice(0, MAX_SNAPSHOTS);
+
+      // if we hit the storage quota, drop the oldest until it fits
+      while(!writeJSON(SNAPSHOTS_KEY, snapshots) && snapshots.length > 1) snapshots.pop();
+
+      renderSnapshots(snapshots);
+    }
+
+    function renderSnapshots(snapshots){
+      while(snapshotsList.firstChild) snapshotsList.removeChild(snapshotsList.firstChild);
+
+      snapshots.forEach(snapshot => {
+        let container = document.createElement('div');
+        container.innerHTML = snapshotTemplate.innerHTML;
+        $bind(container, snapshot);
+
+        container.querySelector('[data-hook=copy]').addEventListener('click', () => {
+          navigator.clipboard.writeText(snapshot.content);
+        });
+
+        container.querySelector('[data-hook=restore]').addEventListener('click', () => {
+          takeSnapshot(true);
+          setText(snapshot.content);
+          textarea.focus();
+        });
+
+        snapshotsList.appendChild(container);
+      });
+
+      snapshotsCount.innerText = snapshots.length;
+      snapshotsContainer.classList.toggle('hide', !snapshots.length);
+    }
+
     function speak(){
       actions.tts(textarea.value);
     }
@@ -455,6 +595,8 @@
       updateSaved(saved);
 
       textarea.value = '';
+      updateLen();
+      saveDraft();
       textarea.focus();
     }
 
@@ -570,9 +712,8 @@
       if(!action) return;
       let result = actions[action](textarea.value);
       if(result){
-        textarea.value = result;
-        saveToHistory(textarea.value);
-        redoHistory = [];
+        takeSnapshot(true);
+        setText(result);
       }
     }
 
@@ -586,7 +727,9 @@
       if(!find) return;
       let content = textarea.value;
       while(content.indexOf(find) != -1) content = content.replace(find, replace);
-      textarea.value = content;
+      if(content === textarea.value) return;
+      takeSnapshot(true);
+      setText(content);
     }
 
     function executeJs(){
@@ -594,7 +737,9 @@
       const text = textarea.value;
       try {
         const transform = new Function("return "+script)();
-        textarea.value = transform(text);
+        const result = String(transform(text));
+        takeSnapshot(true);
+        setText(result);
         showError('');
       } catch(err){
         showError(err);
@@ -659,6 +804,7 @@
       textarea.value = el || '';
       updateLen();
       saveToHistory(textarea.value);
+      saveDraft();
       console.log(history);
     }
 
@@ -668,6 +814,7 @@
       textarea.value = el || '';
       updateLen();
       saveToHistory(textarea.value);
+      saveDraft();
     }
 
     function saveToHistory(v){
