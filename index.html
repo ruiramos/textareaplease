@@ -170,8 +170,7 @@
       margin: 0 3px;
     }
 
-    button.dm {
-      float: right;
+    .top-buttons {
       position: absolute;
       top: 20px;
       right: 20px;
@@ -206,7 +205,7 @@
         padding: 40px 12px 12px;
       }
 
-      button.dm {
+      .top-buttons {
         top: 10px;
         right: 10px;
       }
@@ -229,7 +228,10 @@
 <body class="loading">
   <h1>textareaplease.com</h1>
   <h2>sure, here:</h2>
-  <button class="dm" name="dm">*** DARK MODE! ***</button>
+  <div class="top-buttons">
+    <button type="button" name="fullscreen">full screen</button>
+    <button class="dm" name="dm">*** DARK MODE! ***</button>
+  </div>
   <textarea data-hook="main" autofocus></textarea>
   <div class="buttons-container">
     <div class="buttons-container-left">
@@ -252,7 +254,6 @@
         <button type="button" name="do-action">perform</button>
         <button type="button" name="undo">undo</button>
         <button type="button" name="redo">redo</button>
-        <button type="button" name="fullscreen">full screen</button>
         <span class="separator"></span>
         <button type="button" name="speak">say (text to speech)</button>
         <button type="button" name="dictate">dictate</button>
