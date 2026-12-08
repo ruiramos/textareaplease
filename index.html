@@ -177,7 +177,35 @@
       right: 20px;
     }
 
+    body.fullscreen {
+      overflow: hidden;
+    }
+
+    body.fullscreen textarea[data-hook=main] {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 40px 60px;
+      box-sizing: border-box;
+      resize: none;
+      z-index: 10;
+    }
+
+    body.fullscreen button[name=fullscreen] {
+      position: fixed;
+      top: 10px;
+      right: 20px;
+      z-index: 11;
+    }
+
     @media all and (max-width: 1000px){
+      body.fullscreen textarea[data-hook=main] {
+        padding: 40px 12px 12px;
+      }
+
       button.dm {
         top: 10px;
         right: 10px;
@@ -224,6 +252,7 @@
         <button type="button" name="do-action">perform</button>
         <button type="button" name="undo">undo</button>
         <button type="button" name="redo">redo</button>
+        <button type="button" name="fullscreen">full screen</button>
         <span class="separator"></span>
         <button type="button" name="speak">say (text to speech)</button>
         <button type="button" name="dictate">dictate</button>
@@ -310,6 +339,7 @@
     const speakButton = document.querySelector('button[name=speak]');
     const dictateButton = document.querySelector('button[name=dictate]');
     const darkMode = document.querySelector('button[name=dm]');
+    const fullscreenButton = document.querySelector('button[name=fullscreen]');
     const undoBtn = document.querySelector('button[name=undo]');
     const redoBtn = document.querySelector('button[name=redo]');
 
@@ -370,6 +400,15 @@
     textarea.addEventListener('keydown', textareaKeyDown, false);
     executeButton.addEventListener('click', executeJs, false);
     darkMode.addEventListener('click', toggleDarkMode, false);
+    fullscreenButton.addEventListener('click', () => setFullscreen(!isFullscreen()), false);
+    // leaving browser full screen (e.g. with esc) also leaves our full screen
+    document.addEventListener('fullscreenchange', () => {
+      if(!document.fullscreenElement && isFullscreen()) setFullscreen(false);
+    }, false);
+    // where browser full screen isn't available, esc still needs to work
+    document.addEventListener('keydown', e => {
+      if(e.key === 'Escape' && isFullscreen()) setFullscreen(false);
+    }, false);
     undoBtn.addEventListener('click', undo, false);
     redoBtn.addEventListener('click', redo, false);
     window.addEventListener('pagehide', () => takeSnapshot(), false);
@@ -810,6 +849,23 @@
         document.body.classList.add('dark-mode');
         darkMode.innerText = 'LIGHT MODE';
       }
+    }
+
+    function isFullscreen(){
+      return document.body.classList.contains('fullscreen');
+    }
+
+    function setFullscreen(on){
+      document.body.classList.toggle('fullscreen', on);
+      fullscreenButton.innerText = on ? 'exit full screen (esc)' : 'full screen';
+
+      if(on && document.documentElement.requestFullscreen && !document.fullscreenElement){
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if(!on && document.fullscreenElement){
+        document.exitFullscreen().catch(() => {});
+      }
+
+      textarea.focus();
     }
 
     function splitUrl(text){
