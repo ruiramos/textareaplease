@@ -267,6 +267,8 @@
   <details class="snapshots" data-hook="snapshots-container">
     <summary>recent versions (<span data-hook="snapshots-count">0</span>)</summary>
     <div data-hook="snapshots"></div>
+    <hr/>
+    <button type="button" name="delete-snapshots">delete all recent versions</button>
   </details>
 
 
@@ -281,6 +283,7 @@
   <div data-template="snapshot">
     <hr/>
     <p class="message-date" data-bind="date" data-parse="date"></p>
+    <p class="message-delete"><a href="javascript:void(0);" data-hook="delete">remove</a></p>
     <p class="message-copy">
       <a href="javascript:void(0);" data-hook="restore">restore</a> -
       <a href="javascript:void(0);" data-hook="copy">copy to clipboard</a>
@@ -326,6 +329,7 @@
     const snapshotsList = document.querySelector('[data-hook=snapshots]');
     const snapshotsCount = document.querySelector('[data-hook=snapshots-count]');
     const snapshotTemplate = document.querySelector('[data-template=snapshot]');
+    const deleteSnapshotsButton = document.querySelector('button[name=delete-snapshots]');
 
     // every tab writes to the same keys, so nothing is lost when a tab is closed
     const DRAFT_KEY = 'draft';
@@ -355,6 +359,7 @@
     downloadButton.addEventListener('click', download, false);
     saveUrlButton.addEventListener('click', saveToUrl, false);
     deleteButton.addEventListener('click', deleteSaved, false);
+    deleteSnapshotsButton.addEventListener('click', deleteSnapshots, false);
     performButton.addEventListener('click', performAction, false);
     speakButton.addEventListener('click', speak, false);
     dictateButton.addEventListener('click', dictate, false);
@@ -561,6 +566,13 @@
           textarea.focus();
         });
 
+        container.querySelector('[data-hook=delete]').addEventListener('click', () => {
+          // content is unique within the list, so it identifies the snapshot
+          const remaining = readJSON(SNAPSHOTS_KEY, []).filter(s => s.content !== snapshot.content);
+          writeJSON(SNAPSHOTS_KEY, remaining);
+          renderSnapshots(remaining);
+        });
+
         snapshotsList.appendChild(container);
       });
 
@@ -642,6 +654,13 @@
       if(window.confirm('Are you sure?')){
         localStorage.setItem('saved', '[]');
         updateSaved([]);
+      }
+    }
+
+    function deleteSnapshots(){
+      if(window.confirm('Delete all recent versions?')){
+        writeJSON(SNAPSHOTS_KEY, []);
+        renderSnapshots([]);
       }
     }
 
