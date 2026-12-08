@@ -474,17 +474,21 @@
 
     renderSnapshots(readJSON(SNAPSHOTS_KEY, []));
 
+    // start fresh, but make sure the last draft made it into the recent versions
+    // (it usually already has, unless the tab crashed before snapshotting)
     const draft = readJSON(DRAFT_KEY, '');
-    if(draft) textarea.value = draft;
+    if(draft){
+      textarea.value = draft;
+      takeSnapshot(true);
+    }
 
     if(window.location.hash){
-      // keep whatever was in the draft before the url content replaces it
-      takeSnapshot(true);
       setText(decodeURIComponent(atob(window.location.hash.slice(1))));
-      // drop the hash so a refresh doesn't overwrite later edits with the url content again
+      // drop the hash so a refresh doesn't load the url content again
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    } else if(draft){
-      setText(draft);
+    } else {
+      textarea.value = '';
+      saveDraft();
     }
 
     function readJSON(key, fallback){
